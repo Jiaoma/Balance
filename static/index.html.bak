@@ -1,0 +1,601 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>人力资源负载均衡系统</title>
+    <script src="https://unpkg.com/vue@3/dist/vue.global.js"></script>
+    <script src="https://cdn.tailwindcss.com"></script>
+    <script src="https://cdn.jsdelivr.net/npm/chart.js"></script>
+    <style>
+        .risk-LOW { background-color: #10b981; }
+        .risk-MEDIUM { background-color: #f59e0b; }
+        .risk-HIGH { background-color: #ef4444; color: white; }
+        .risk-CRITICAL { background-color: #7f1d1d; color: white; animation: pulse 2s infinite; }
+        @keyframes pulse { 0%, 100% { opacity: 1; } 50% { opacity: 0.7; } }
+    </style>
+</head>
+<body class="bg-gray-100 min-h-screen">
+    <div id="app" class="container mx-auto px-4 py-8">
+        <header class="mb-8">
+            <h1 class="text-3xl font-bold text-gray-800">📊 人力资源负载均衡系统</h1>
+            <p class="text-gray-600 mt-2">4个团队 · 20人 · 项目版本管理</p>
+                    <div class="flex gap-2 mt-2">
+                        <button @click="clearAllData()" class="text-sm text-red-600 hover:underline">🗑️ 清空所有数据</button>
+                        <button @click="loadDemoData()" class="text-sm text-blue-600 hover:underline">📦 加载演示数据</button>
+                    </div>
+        </header>
+
+        <div v-if="overloadedWeeks.length > 0" class="mb-6 bg-red-100 border-l-4 border-red-500 p-4 rounded">
+            <div class="flex items-center">
+                <span class="text-red-500 text-xl mr-2">⚠️</span>
+                <div>
+                    <h3 class="font-bold text-red-700">风险警告：{{ overloadedWeeks.length }} 个超载项</h3>
+                    <ul class="mt-2 space-y-1">
+                        <li v-for="item in overloadedWeeks.slice(0, 3)" :key="item.id" class="text-red-600">
+                            {{ item.team_name }} · {{ item.week_start }} · 超载 {{ (item.overload_ratio * 100).toFixed(0) }}%
+                        </li>
+                    </ul>
+                </div>
+            </div>
+        </div>
+
+        <div class="flex border-b border-gray-300 mb-6 overflow-x-auto">
+            <button v-for="tab in ['概览', '团队', '项目', '版本', '负载', '趋势']" :key="tab"
+                @click="activeTab = tab"
+                :class="['px-4 py-2 font-medium whitespace-nowrap', activeTab === tab ? 'border-b-2 border-blue-600 text-blue-600' : 'text-gray-500']">
+                {{ tab }}
+            </button>
+        </div>
+
+        <!-- 概览页 -->
+        <div v-if="activeTab === '概览'" class="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-4 gap-4 mb-6">
+            <div class="bg-white rounded-lg shadow p-4">
+                <div class="text-gray-500 text-sm">团队数量</div>
+                <div class="text-2xl font-bold text-blue-600">{{ teams.length }}</div>
+            </div>
+            <div class="bg-white rounded-lg shadow p-4">
+                <div class="text-gray-500 text-sm">总人数</div>
+                <div class="text-2xl font-bold text-green-600">{{ totalMembers }}</div>
+            </div>
+            <div class="bg-white rounded-lg shadow p-4">
+                <div class="text-gray-500 text-sm">项目数量</div>
+                <div class="text-2xl font-bold text-purple-600">{{ projects.length }}</div>
+            </div>
+            <div class="bg-white rounded-lg shadow p-4">
+                <div class="text-gray-500 text-sm">超载风险</div>
+                <div class="text-2xl font-bold text-red-600">{{ overloadedWeeks.length }}</div>
+            </div>
+        </div>
+
+        <!-- 团队页 -->
+        <div v-if="activeTab === '团队'">
+            <div class="bg-white rounded-lg shadow mb-6">
+                <div class="p-4 border-b flex justify-between items-center">
+                    <h2 class="text-lg font-semibold">团队管理</h2>
+                    <button @click="openTeamForm()" class="bg-blue-600 text-white px-4 py-2 rounded hover:bg-blue-700">+ 添加团队</button>
+                </div>
+                <div class="overflow-x-auto">
+                    <table class="w-full">
+                        <thead class="bg-gray-50">
+                            <tr>
+                                <th class="px-4 py-2 text-left">ID</th>
+                                <th class="px-4 py-2 text-left">名称</th>
+                                <th class="px-4 py-2 text-left">人数</th>
+                                <th class="px-4 py-2 text-left">周容量(人月)</th>
+                                <th class="px-4 py-2 text-left">操作</th>
+                            </tr>
+                        </thead>
+                        <tbody>
+                            <tr v-for="team in teams" :key="team.id" class="border-t hover:bg-gray-50">
+                                <td class="px-4 py-2">{{ team.id }}</td>
+                                <td class="px-4 py-2 font-medium">{{ team.name }}</td>
+                                <td class="px-4 py-2">{{ team.member_count }}</td>
+                                <td class="px-4 py-2">{{ team.member_count * 4 }}</td>
+                                <td class="px-4 py-2">
+                                    <button @click="openTeamForm(team)" class="text-blue-600 hover:underline">编辑</button>
+                                </td>
+                            </tr>
+                        </tbody>
+                    </table>
+                </div>
+            </div>
+
+            <div v-if="showTeamForm" class="fixed inset-0 bg-black bg-opacity-50 flex items-center justify-center z-50">
+                <div class="bg-white rounded-lg p-6 w-full max-w-md">
+                    <h3 class="text-lg font-semibold mb-4">{{ editingTeam ? '编辑团队' : '添加团队' }}</h3>
+                    <input v-model="teamForm.name" placeholder="团队名称" class="w-full border p-2 rounded mb-3">
+                    <input v-model.number="teamForm.member_count" type="number" placeholder="人数" class="w-full border p-2 rounded mb-3">
+                    <textarea v-model="teamForm.description" placeholder="描述（可选）" class="w-full border p-2 rounded mb-3"></textarea>
+                    <div class="flex justify-end gap-2">
+                        <button @click="closeTeamForm()" class="px-4 py-2 border rounded">取消</button>
+                        <button @click="saveTeam()" class="px-4 py-2 bg-blue-600 text-white rounded">保存</button>
+                    </div>
+                </div>
+            </div>
+        </div>
+
+        <!-- 项目页 -->
+        <div v-if="activeTab === '项目'">
+            <div class="bg-white rounded-lg shadow mb-6">
+                <div class="p-4 border-b flex justify-between items-center">
+                    <h2 class="text-lg font-semibold">项目管理</h2>
+                    <button @click="showProjectForm = true" class="bg-blue-600 text-white px-4 py-2 rounded hover:bg-blue-700">+ 添加项目</button>
+                </div>
+                <div class="overflow-x-auto">
+                    <table class="w-full">
+                        <thead class="bg-gray-50">
+                            <tr>
+                                <th class="px-4 py-2 text-left">ID</th>
+                                <th class="px-4 py-2 text-left">项目名称</th>
+                                <th class="px-4 py-2 text-left">版本数</th>
+                            </tr>
+                        </thead>
+                        <tbody>
+                            <tr v-for="project in projects" :key="project.id" class="border-t hover:bg-gray-50">
+                                <td class="px-4 py-2">{{ project.id }}</td>
+                                <td class="px-4 py-2 font-medium">{{ project.name }}</td>
+                                <td class="px-4 py-2">{{ getVersionCount(project.id) }}</td>
+                            </tr>
+                        </tbody>
+                    </table>
+                </div>
+            </div>
+
+            <div v-if="showProjectForm" class="fixed inset-0 bg-black bg-opacity-50 flex items-center justify-center z-50">
+                <div class="bg-white rounded-lg p-6 w-full max-w-md">
+                    <h3 class="text-lg font-semibold mb-4">添加项目</h3>
+                    <input v-model="projectForm.name" placeholder="项目名称" class="w-full border p-2 rounded mb-3">
+                    <textarea v-model="projectForm.description" placeholder="描述（可选）" class="w-full border p-2 rounded mb-3"></textarea>
+                    <div class="flex justify-end gap-2">
+                        <button @click="showProjectForm = false" class="px-4 py-2 border rounded">取消</button>
+                        <button @click="createProject()" class="px-4 py-2 bg-blue-600 text-white rounded">保存</button>
+                    </div>
+                </div>
+            </div>
+        </div>
+
+        <!-- 版本页 -->
+        <div v-if="activeTab === '版本'">
+            <div class="bg-white rounded-lg shadow mb-6">
+                <div class="p-4 border-b flex justify-between items-center">
+                    <h2 class="text-lg font-semibold">版本管理</h2>
+                    <button @click="openVersionForm()" class="bg-blue-600 text-white px-4 py-2 rounded hover:bg-blue-700">+ 添加版本</button>
+                </div>
+                <div class="overflow-x-auto">
+                    <table class="w-full">
+                        <thead class="bg-gray-50">
+                            <tr>
+                                <th class="px-4 py-2 text-left">ID</th>
+                                <th class="px-4 py-2 text-left">版本名称</th>
+                                <th class="px-4 py-2 text-left">项目</th>
+                                <th class="px-4 py-2 text-left">时间范围</th>
+                                <th class="px-4 py-2 text-left">预估</th>
+                                <th class="px-4 py-2 text-left">操作</th>
+                            </tr>
+                        </thead>
+                        <tbody>
+                            <tr v-for="v in versions" :key="v.id" class="border-t hover:bg-gray-50">
+                                <td class="px-4 py-2">{{ v.id }}</td>
+                                <td class="px-4 py-2 font-medium">{{ v.name }}</td>
+                                <td class="px-4 py-2">{{ getProjectName(v.project_id) }}</td>
+                                <td class="px-4 py-2 text-sm">{{ v.start_date }} ~ {{ v.end_date }}</td>
+                                <td class="px-4 py-2">{{ v.estimated_man_months }}人月</td>
+                                <td class="px-4 py-2">
+                                    <button @click="openVersionForm(v)" class="text-blue-600 hover:underline mr-2">编辑</button>
+                                    <button v-if="v.is_split_iterations" @click="openIterationPanel(v)" class="text-green-600 hover:underline">分配</button>
+                                </td>
+                            </tr>
+                        </tbody>
+                    </table>
+                </div>
+            </div>
+
+            <div v-if="showVersionForm" class="fixed inset-0 bg-black bg-opacity-50 flex items-center justify-center z-50">
+                <div class="bg-white rounded-lg p-6 w-full max-w-lg">
+                    <h3 class="text-lg font-semibold mb-4">{{ editingVersion ? '编辑版本' : '添加版本' }}</h3>
+                    <select v-model="versionForm.project_id" class="w-full border p-2 rounded mb-3">
+                        <option value="">选择项目</option>
+                        <option v-for="p in projects" :key="p.id" :value="p.id">{{ p.name }}</option>
+                    </select>
+                    <input v-model="versionForm.name" placeholder="版本名称" class="w-full border p-2 rounded mb-3">
+                    <div class="grid grid-cols-2 gap-3 mb-3">
+                        <div>
+                            <label class="text-sm text-gray-500">开始日期</label>
+                            <input v-model="versionForm.start_date" type="date" class="w-full border p-2 rounded">
+                        </div>
+                        <div>
+                            <label class="text-sm text-gray-500">结束日期</label>
+                            <input v-model="versionForm.end_date" type="date" class="w-full border p-2 rounded">
+                        </div>
+                    </div>
+                    <input v-model.number="versionForm.estimated_man_months" type="number" step="0.1" placeholder="预估人月" class="w-full border p-2 rounded mb-3">
+                    <label class="flex items-center mb-4">
+                        <input type="checkbox" v-model="versionForm.is_split_iterations" class="mr-2">
+                        <span>拆分为多个迭代</span>
+                    </label>
+                    <div class="flex justify-end gap-2">
+                        <button @click="closeVersionForm()" class="px-4 py-2 border rounded">取消</button>
+                        <button @click="saveVersion()" class="px-4 py-2 bg-blue-600 text-white rounded">保存</button>
+                    </div>
+                </div>
+            </div>
+
+            <!-- 迭代分配面板 -->
+            <div v-if="showIterationPanel" class="fixed inset-0 bg-black bg-opacity-50 flex items-center justify-center z-50">
+                <div class="bg-white rounded-lg p-6 w-full max-w-4xl max-h-[80vh] overflow-y-auto">
+                    <div class="flex justify-between items-center mb-4">
+                        <h3 class="text-lg font-semibold">迭代分配 - {{ currentVersion?.name }}</h3>
+                        <button @click="closeIterationPanel()" class="text-gray-500 hover:text-gray-700 text-xl">✕</button>
+                    </div>
+                    
+                    <div v-for="iter in iterations" :key="iter.id" class="border rounded p-4 mb-4">
+                        <div class="flex justify-between items-center mb-3">
+                            <h4 class="font-medium">{{ iter.name }}</h4>
+                            <span class="text-sm text-gray-500">{{ iter.start_date }} ~ {{ iter.end_date }} ({{ iter.workload_percentage }}%)</span>
+                        </div>
+                        
+                        <!-- 已分配 -->
+                        <div class="mb-2">
+                            <div class="text-sm text-gray-500 mb-1">已分配团队：</div>
+                            <div v-if="getAssignments(iter.id).length === 0" class="text-gray-400 text-sm">暂无分配</div>
+                            <div v-for="a in getAssignments(iter.id)" :key="a.id" class="inline-block bg-blue-100 text-blue-800 px-2 py-1 rounded text-sm mr-2 mb-1">
+                                {{ a.team_name }}: {{ a.estimated_man_months }}人月
+                                <button @click="removeAssignment(a.id)" class="ml-1 text-red-600 font-bold">×</button>
+                            </div>
+                        </div>
+                        
+                        <!-- 添加分配 -->
+                        <div class="flex gap-2 items-center">
+                            <select v-model="assignmentForms[iter.id].teamId" class="border p-2 rounded text-sm">
+                                <option value="">选择团队</option>
+                                <option v-for="t in teams" :key="t.id" :value="t.id">{{ t.name }}</option>
+                            </select>
+                            <input v-model.number="assignmentForms[iter.id].manMonths" type="number" step="0.1" placeholder="人月" class="border p-2 rounded text-sm w-24">
+                            <button @click="submitAssignment(iter.id)" class="bg-green-600 text-white px-3 py-2 rounded text-sm">添加</button>
+                        </div>
+                    </div>
+                    
+                    <div class="flex justify-end mt-4">
+                        <button @click="closeIterationPanel()" class="px-4 py-2 border rounded">关闭</button>
+                    </div>
+                </div>
+            </div>
+        </div>
+
+        <!-- 负载页 -->
+        <div v-if="activeTab === '负载'">
+            <div class="bg-white rounded-lg shadow mb-6">
+                <div class="p-4 border-b flex justify-between items-center flex-wrap gap-2">
+                    <h2 class="text-lg font-semibold">周负载热力图</h2>
+                    <div class="flex gap-2 flex-wrap">
+                        <button @click="changeWeek(-1)" class="px-3 py-1 border rounded hover:bg-gray-100">◀ 上周</button>
+                        <span class="px-3 py-1 bg-gray-100 rounded">{{ weekStart }}</span>
+                        <button @click="changeWeek(1)" class="px-3 py-1 border rounded hover:bg-gray-100">下周 ▶</button>
+                        <button @click="recalculate()" class="px-3 py-1 bg-blue-600 text-white rounded">🔄 重新计算</button>
+                    </div>
+                </div>
+                <div class="p-4">
+                    <table class="w-full">
+                        <thead>
+                            <tr>
+                                <th class="px-4 py-2 text-left">团队</th>
+                                <th class="px-4 py-2 text-left">人数</th>
+                                <th class="px-4 py-2 text-left">工作量</th>
+                                <th class="px-4 py-2 text-left">容量</th>
+                                <th class="px-4 py-2 text-left">负载率</th>
+                                <th class="px-4 py-2 text-left">状态</th>
+                            </tr>
+                        </thead>
+                        <tbody>
+                            <tr v-for="load in loads" :key="load.team_id" class="border-t">
+                                <td class="px-4 py-2 font-medium">{{ load.team_name }}</td>
+                                <td class="px-4 py-2">{{ (load.capacity || 0) / 4 }} 人</td>
+                                <td class="px-4 py-2">{{ (load.total_workload || 0).toFixed(1) }} 人月</td>
+                                <td class="px-4 py-2">{{ (load.capacity || 0).toFixed(1) }} 人月</td>
+                                <td class="px-4 py-2">{{ ((load.overload_ratio || 0) * 100).toFixed(0) }}%</td>
+                                <td class="px-4 py-2">
+                                    <span :class="['px-2 py-1 rounded text-sm font-medium', 'risk-' + (load.risk_level || 'LOW')]">
+                                        {{ load.risk_level || 'LOW' }}
+                                    </span>
+                                </td>
+                            </tr>
+                        </tbody>
+                    </table>
+                </div>
+            </div>
+        </div>
+
+        <!-- 趋势页 -->
+        <div v-if="activeTab === '趋势'">
+            <div class="bg-white rounded-lg shadow mb-6">
+                <div class="p-4 border-b">
+                    <h2 class="text-lg font-semibold">负载趋势分析</h2>
+                </div>
+                <div class="p-4">
+                    <div class="flex gap-4 mb-4">
+                        <select v-model="selectedTeamForTrend" class="border p-2 rounded">
+                            <option value="">选择团队</option>
+                            <option v-for="t in teams" :key="t.id" :value="t.id">{{ t.name }}</option>
+                        </select>
+                        <select v-model="trendWeeks" class="border p-2 rounded">
+                            <option :value="4">近4周</option>
+                            <option :value="8">近8周</option>
+                            <option :value="12">近12周</option>
+                            <option :value="24">近24周</option>
+                        </select>
+                        <button @click="loadTrendData()" class="bg-blue-600 text-white px-4 py-2 rounded">查询</button>
+                    </div>
+                    <canvas id="trendChart" class="w-full h-64"></canvas>
+                </div>
+            </div>
+        </div>
+    </div>
+
+    <script>
+        const { createApp, ref, computed, onMounted, nextTick } = Vue;
+
+        createApp({
+            setup() {
+                const activeTab = ref('概览');
+                const teams = ref([]);
+                const projects = ref([]);
+                const versions = ref([]);
+                const loads = ref([]);
+                const iterations = ref([]);
+                const weekStart = ref('');
+                const overloadedWeeks = ref([]);
+                const trendData = ref([]);
+                const selectedTeamForTrend = ref('');
+                const trendWeeks = ref(12);
+                const assignmentForms = ref({});
+                const iterationAssignments = ref({});
+                let trendChart = null;
+
+                const showTeamForm = ref(false);
+                const showProjectForm = ref(false);
+                const showVersionForm = ref(false);
+                const showIterationPanel = ref(false);
+                const editingTeam = ref(null);
+                const editingVersion = ref(null);
+                const currentVersion = ref(null);
+
+                const teamForm = ref({ name: '', member_count: '', description: '' });
+                const projectForm = ref({ name: '', description: '' });
+                const versionForm = ref({ project_id: '', name: '', start_date: '', end_date: '', estimated_man_months: '', is_split_iterations: false });
+
+                const api = async (method, path, data = null) => {
+                    const opts = { method, headers: { 'Content-Type': 'application/json' } };
+                    if (data) opts.body = JSON.stringify(data);
+                    const res = await fetch(path, opts);
+                    return res.json();
+                };
+
+                const loadData = async () => {
+                    teams.value = await api('GET', '/api/teams');
+                    projects.value = await api('GET', '/api/projects');
+                    versions.value = await api('GET', '/api/versions');
+                    await loadLoads();
+                    overloadedWeeks.value = await api('GET', '/api/loads/overloaded');
+                };
+
+                const loadLoads = async () => {
+                    const data = await api('GET', `/api/loads?week_start=${weekStart.value}`);
+                    loads.value = data.loads || [];
+                };
+
+                const loadIterations = async (versionId) => {
+                    iterations.value = await api('GET', `/api/iterations/${versionId}`);
+                    for (const iter of iterations.value) {
+                        if (!assignmentForms.value[iter.id]) {
+                            assignmentForms.value[iter.id] = { teamId: '', manMonths: '' };
+                        }
+                        const data = await api('GET', `/api/iterations/${iter.id}/assignments`);
+                        iterationAssignments.value[iter.id] = data || [];
+                    }
+                };
+
+                const getVersionCount = (projectId) => versions.value.filter(v => v.project_id === projectId).length;
+                const getProjectName = (projectId) => projects.value.find(p => p.id === projectId)?.name || '-';
+                const totalMembers = computed(() => teams.value.reduce((sum, t) => sum + (t.member_count || 0), 0));
+                const getAssignments = (iterationId) => iterationAssignments.value[iterationId] || [];
+
+                // 团队
+                const openTeamForm = (team = null) => {
+                    editingTeam.value = team;
+                    teamForm.value = team ? { ...team } : { name: '', member_count: '', description: '' };
+                    showTeamForm.value = true;
+                };
+                const closeTeamForm = () => { showTeamForm.value = false; editingTeam.value = null; };
+                const saveTeam = async () => {
+                    if (editingTeam.value) {
+                        await api('PUT', `/api/teams/${editingTeam.value.id}`, teamForm.value);
+                    } else {
+                        await api('POST', '/api/teams', teamForm.value);
+                    }
+                    closeTeamForm();
+                    await loadData();
+                };
+
+                // 项目
+                const createProject = async () => {
+                    await api('POST', '/api/projects', projectForm.value);
+                    showProjectForm.value = false;
+                    projectForm.value = { name: '', description: '' };
+                    await loadData();
+                };
+
+                // 版本
+                const openVersionForm = (version = null) => {
+                    editingVersion.value = version;
+                    versionForm.value = version ? { ...version } : { project_id: '', name: '', start_date: '', end_date: '', estimated_man_months: '', is_split_iterations: false };
+                    showVersionForm.value = true;
+                };
+                const closeVersionForm = () => { showVersionForm.value = false; editingVersion.value = null; };
+                const saveVersion = async () => {
+                    if (editingVersion.value) {
+                        await api('PUT', `/api/versions/${editingVersion.value.id}`, versionForm.value);
+                    } else {
+                        await api('POST', '/api/versions', versionForm.value);
+                    }
+                    closeVersionForm();
+                    await loadData();
+                };
+
+                // 迭代分配
+                const openIterationPanel = async (version) => {
+                    currentVersion.value = version;
+                    await loadIterations(version.id);
+                    showIterationPanel.value = true;
+                };
+                const closeIterationPanel = () => { showIterationPanel.value = false; currentVersion.value = null; };
+
+                const submitAssignment = async (iterationId) => {
+                    const form = assignmentForms.value[iterationId];
+                    if (!form.teamId || !form.manMonths) {
+                        alert('请选择团队并输入人月');
+                        return;
+                    }
+                    await api('POST', '/api/iterations/assignments', {
+                        iteration_id: iterationId,
+                        team_id: parseInt(form.teamId),
+                        estimated_man_months: parseFloat(form.manMonths)
+                    });
+                    form.teamId = '';
+                    form.manMonths = '';
+                    await loadIterations(currentVersion.value.id);
+                    await loadLoads();
+                };
+
+                const removeAssignment = async (assignmentId) => {
+                    if (confirm('确定删除此分配？')) {
+                        await api('DELETE', `/api/iterations/assignments/${assignmentId}`);
+                        await loadIterations(currentVersion.value.id);
+                        await loadLoads();
+                    }
+                };
+
+                // 负载
+                const recalculate = async () => {
+                    await api('POST', '/api/loads/recalculate');
+                    await loadLoads();
+                    overloadedWeeks.value = await api('GET', '/api/loads/overloaded');
+                    alert('负载重新计算完成！');
+                };
+
+                // 清空所有数据
+                const clearAllData = async () => {
+                    if (!confirm(确定要清空所有数据吗？此操作不可恢复！)) return;
+                    await api('POST', /api/admin/clear-all);
+                    await loadData();
+                    alert(所有数据已清空);
+                };
+
+                // 加载演示数据
+                const loadDemoData = async () => {
+                    await api('POST', /api/admin/seed-demo);
+                    await loadData();
+                    alert(演示数据已加载！);
+                };
+
+                const changeWeek = async (delta) => {
+                    const d = new Date(weekStart.value);
+                    d.setDate(d.getDate() + delta * 7);
+                    weekStart.value = d.toISOString().split('T')[0];
+                    await loadLoads();
+                };
+
+                // 趋势图
+                const loadTrendData = async () => {
+                const renderChart = (data) => {
+                    nextTick(() => {
+                        const ctx = document.getElementById('trendChart');
+                        if (!ctx) return;
+                        if (trendChart) trendChart.destroy();
+                        
+                        // 兼容不同数据格式
+                        const loads = data.loads || (Array.isArray(data) ? data : []);
+                        if (loads.length === 0) {
+                            console.log('No data for chart');
+                            return;
+                        }
+                        
+                        const labels = loads.map(l => l.week_start || l.week);
+                        const workloads = loads.map(l => l.total_workload || l.workload);
+                        const capacities = loads.map(l => l.capacity);
+                        const ratios = loads.map(l => (l.overload_ratio || l.ratio) * 100);
+                        
+                        trendChart = new Chart(ctx, {
+                            type: 'line',
+                            data: {
+                                labels: labels,
+                                datasets: [
+                                    { label: '工作量 (人月)', data: workloads, borderColor: '#3b82f6', backgroundColor: 'rgba(59, 130, 246, 0.1)', fill: true, tension: 0.3 },
+                                    { label: '容量 (人月)', data: capacities, borderColor: '#10b981', borderDash: [5, 5], tension: 0 },
+                                    { label: '负载率 (%)', data: ratios, borderColor: '#ef4444', borderWidth: 2, yAxisID: 'y1', tension: 0.3 }
+                                ]
+                            },
+                            options: {
+                                responsive: true,
+                                maintainAspectRatio: false,
+                                interaction: { mode: 'index', intersect: false },
+                                plugins: {
+                                    legend: { position: 'top' },
+                                    title: { display: true, text: '负载趋势' }
+                                },
+                                scales: {
+                                    y: { 
+                                        type: 'linear', 
+                                        position: 'left', 
+                                        title: { display: true, text: '人月' },
+                                        min: 0
+                                    },
+                                    y1: { 
+                                        type: 'linear', 
+                                        position: 'right', 
+                                        title: { display: true, text: '百分比 (%)' },
+                                        min: 0,
+                                        grid: { drawOnChartArea: false }
+                                    }
+                                }
+                            }
+                        });
+                    });
+                };
+                    if (!selectedTeamForTrend.value) {
+                        alert('请选择团队');
+                        return;
+                    }
+                    const data = await api('GET', `/api/loads/history?team_id=${selectedTeamForTrend.value}&weeks=${trendWeeks.value}`);
+                    renderChart(data);
+                };
+
+
+                onMounted(async () => {
+                    const today = new Date();
+                    const day = today.getDay();
+                    const diff = day === 0 ? 6 : day - 1;
+                    today.setDate(today.getDate() - diff);
+                    weekStart.value = today.toISOString().split('T')[0];
+                    await loadData();
+                });
+
+                return {
+                    activeTab, teams, projects, versions, loads, iterations, weekStart, overloadedWeeks,
+                    selectedTeamForTrend, trendWeeks,
+                    showTeamForm, showProjectForm, showVersionForm, showIterationPanel,
+                    editingTeam, editingVersion, currentVersion,
+                    teamForm, projectForm, versionForm, assignmentForms,
+                    totalMembers, getVersionCount, getProjectName, getAssignments,
+                    openTeamForm, closeTeamForm, saveTeam,
+                    createProject,
+                    openVersionForm, closeVersionForm, saveVersion,
+                    openIterationPanel, closeIterationPanel, submitAssignment, removeAssignment,
+                    loadTrendData,
+                    recalculate, changeWeek
+                };
+            }
+        }).mount('#app');
+    </script>
+</body>
+</html>

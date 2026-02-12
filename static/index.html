@@ -1,0 +1,358 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>HR负载均衡系统 v2.0</title>
+    <script src="https://unpkg.com/vue@3/dist/vue.global.js"></script>
+    <script src="https://cdn.tailwindcss.com"></script>
+    <script src="https://cdn.jsdelivr.net/npm/chart.js"></script>
+    <style>
+        .risk-LOW { background-color: #10b981; }
+        .risk-MEDIUM { background-color: #f59e0b; }
+        .risk-HIGH { background-color: #ef4444; color: white; }
+        .risk-CRITICAL { background-color: #7f1d1d; color: white; animation: pulse 2s infinite; }
+        @keyframes pulse { 0%,100% { opacity:1; } 50% { opacity:0.7; } }
+    </style>
+</head>
+<body class="bg-gray-100 min-h-screen">
+    <div id="app" class="container mx-auto px-4 py-8">
+        <header class="mb-6">
+            <h1 class="text-3xl font-bold text-gray-800">HR负载均衡系统 v2.0</h1>
+            <p class="text-gray-600 mt-1">人员·小组·版本迭代·每日负载·趋势分析</p>
+            <div class="flex gap-2 mt-2">
+                <button @click="clearAll()" class="px-3 py-1 text-sm bg-red-100 text-red-700 rounded">🗑️ 清空</button>
+                <button @click="loadDemo()" class="px-3 py-1 text-sm bg-blue-100 text-blue-700 rounded">📦 演示</button>
+            </div>
+        </header>
+
+        <div v-if="overloadedDays.length > 0" class="mb-4 bg-red-100 border-l-4 border-red-500 p-3 rounded">
+            <span class="text-red-500 font-bold">⚠️ {{ overloadedDays.length }} 个超负载日</span>
+            <span v-for="item in overloadedDays.slice(0,3)" :key="item.id" class="ml-3 text-red-600 text-sm">
+                {{ item.group_name }}: {{ item.load_date }}
+            </span>
+        </div>
+
+        <div class="flex border-b border-gray-300 mb-4 overflow-x-auto">
+            <button v-for="tab in ['概览','人员','小组','项目','版本','负载','趋势']" :key="tab"
+                @click="activeTab=tab"
+                :class="['px-4 py-2 font-medium whitespace-nowrap', activeTab===tab ? 'border-b-2 border-blue-600 text-blue-600' : 'text-gray-500']">
+                {{ tab }}
+            </button>
+        </div>
+
+        <!-- 概览 -->
+        <div v-if="activeTab==='概览'" class="grid grid-cols-2 md:grid-cols-4 gap-3 mb-4">
+            <div class="bg-white p-4 rounded shadow"><div class="text-gray-500 text-sm">人员</div><div class="text-2xl font-bold text-blue-600">{{ persons.length }}</div></div>
+            <div class="bg-white p-4 rounded shadow"><div class="text-gray-500 text-sm">小组</div><div class="text-2xl font-bold text-green-600">{{ groups.length }}</div></div>
+            <div class="bg-white p-4 rounded shadow"><div class="text-gray-500 text-sm">超负载</div><div class="text-2xl font-bold text-red-600">{{ overloadedDays.length }}</div></div>
+            <div class="bg-white p-4 rounded shadow"><div class="text-gray-500 text-sm">容量</div><div class="text-2xl font-bold text-purple-600">{{ totalCapacity.toFixed(2) }} 人月/天</div></div>
+        </div>
+
+        <!-- 人员 -->
+        <div v-if="activeTab==='人员'" class="bg-white rounded shadow mb-4">
+            <div class="p-4 border-b flex justify-between">
+                <h2 class="font-semibold">人员管理</h2>
+                <button @click="openPersonForm()" class="bg-blue-600 text-white px-4 py-2 rounded">+ 添加</button>
+            </div>
+            <div class="overflow-x-auto p-4">
+                <table class="w-full">
+                    <thead class="bg-gray-50"><tr><th class="p-2 text-left">ID</th><th class="p-2 text-left">姓名</th><th class="p-2 text-left">能力</th><th class="p-2 text-left">日容量</th></tr></thead>
+                    <tbody>
+                        <tr v-for="p in persons" :key="p.id" class="border-t">
+                            <td class="p-2">{{ p.id }}</td>
+                            <td class="p-2 font-medium">{{ p.name }}</td>
+                            <td class="p-2">
+                                <span v-for="(star,dim) in p.skills" :key="dim" class="inline-block bg-gray-100 px-2 py-1 rounded text-sm mr-1">
+                                    {{ getDimName(dim) }}:{{ star }}⭐
+                                </span>
+                            </td>
+                            <td class="p-2 font-bold text-blue-600">{{ personCapacities[p.id]?.toFixed(3) }}</td>
+                        </tr>
+                    </tbody>
+                </table>
+            </div>
+            <div v-if="showPersonForm" class="fixed inset-0 bg-black bg-opacity-50 flex items-center justify-center z-50">
+                <div class="bg-white rounded p-6 w-full max-w-md">
+                    <h3 class="text-lg font-semibold mb-4">{{ editingPerson ? '编辑' : '添加' }}人员</h3>
+                    <input v-model="personForm.name" placeholder="姓名" class="w-full border p-2 rounded mb-3">
+                    <div class="mb-3">
+                        <div class="text-sm text-gray-500 mb-2">能力评级:</div>
+                        <div v-for="dim in skillDimensions" :key="dim.id" class="flex items-center mb-2">
+                            <span class="w-24 text-sm">{{ dim.name }}</span>
+                            <select v-model="personForm.skills[dim.id]" class="border p-1 rounded">
+                                <option :value="0">未评级</option>
+                                <option v-for="s in 5" :key="s" :value="s">{{ s }}⭐</option>
+                            </select>
+                        </div>
+                    </div>
+                    <div class="flex justify-end gap-2">
+                        <button @click="showPersonForm=false" class="px-4 py-2 border rounded">取消</button>
+                        <button @click="savePerson()" class="px-4 py-2 bg-blue-600 text-white rounded">保存</button>
+                    </div>
+                </div>
+            </div>
+        </div>
+
+        <!-- 小组 -->
+        <div v-if="activeTab==='小组'" class="bg-white rounded shadow mb-4">
+            <div class="p-4 border-b flex justify-between">
+                <h2 class="font-semibold">小组管理</h2>
+                <button @click="openGroupForm()" class="bg-blue-600 text-white px-4 py-2 rounded">+ 添加</button>
+            </div>
+            <div class="overflow-x-auto p-4">
+                <table class="w-full">
+                    <thead class="bg-gray-50"><tr><th class="p-2 text-left">ID</th><th class="p-2 text-left">名称</th><th class="p-2 text-left">组长</th><th class="p-2 text-left">成员</th><th class="p-2 text-left">战斗力</th></tr></thead>
+                    <tbody>
+                        <tr v-for="g in groups" :key="g.id" class="border-t">
+                            <td class="p-2">{{ g.id }}</td>
+                            <td class="p-2 font-medium">{{ g.name }}</td>
+                            <td class="p-2">{{ getPersonName(g.leader_id) }}</td>
+                            <td class="p-2">
+                                <span v-for="pid in g.members" :key="pid" class="inline-block bg-blue-100 px-2 py-1 rounded text-sm mr-1">{{ getPersonName(pid) }}</span>
+                            </td>
+                            <td class="p-2 font-bold text-green-600">{{ groupCapacities[g.id]?.toFixed(3) }} 人月/天</td>
+                        </tr>
+                    </tbody>
+                </table>
+            </div>
+            <div v-if="showGroupForm" class="fixed inset-0 bg-black bg-opacity-50 flex items-center justify-center z-50">
+                <div class="bg-white rounded p-6 w-full max-w-md">
+                    <h3 class="text-lg font-semibold mb-4">{{ editingGroup ? '编辑' : '添加' }}小组</h3>
+                    <input v-model="groupForm.name" placeholder="小组名称" class="w-full border p-2 rounded mb-3">
+                    <select v-model="groupForm.leader_id" class="w-full border p-2 rounded mb-3"><option value="">选择组长</option><option v-for="p in persons" :key="p.id" :value="p.id">{{ p.name }}</option></select>
+                    <div class="mb-3">
+                        <div class="text-sm text-gray-500 mb-2">选择成员:</div>
+                        <div class="max-h-32 overflow-y-auto border p-2">
+                            <label v-for="p in persons" :key="p.id" class="flex items-center mb-1"><input type="checkbox" :value="p.id" v-model="groupForm.member_ids" class="mr-2">{{ p.name }}</label>
+                        </div>
+                    </div>
+                    <div class="flex justify-end gap-2">
+                        <button @click="showGroupForm=false" class="px-4 py-2 border rounded">取消</button>
+                        <button @click="saveGroup()" class="px-4 py-2 bg-blue-600 text-white rounded">保存</button>
+                    </div>
+                </div>
+            </div>
+        </div>
+
+        <!-- 项目 -->
+        <div v-if="activeTab==='项目'" class="bg-white rounded shadow mb-4">
+            <div class="p-4 border-b flex justify-between">
+                <h2 class="font-semibold">项目管理</h2>
+                <button @click="showProjectForm=true" class="bg-blue-600 text-white px-4 py-2 rounded">+ 添加</button>
+            </div>
+            <div class="overflow-x-auto p-4">
+                <table class="w-full"><thead class="bg-gray-50"><tr><th class="p-2 text-left">ID</th><th class="p-2 text-left">项目</th><th class="p-2 text-left">版本数</th></tr></thead>
+                    <tbody><tr v-for="p in projects" :key="p.id" class="border-t"><td class="p-2">{{ p.id }}</td><td class="p-2 font-medium">{{ p.name }}</td><td class="p-2">{{ getVersionCount(p.id) }}</td></tr></tbody>
+                </table>
+            </div>
+            <div v-if="showProjectForm" class="fixed inset-0 bg-black bg-opacity-50 flex items-center justify-center z-50">
+                <div class="bg-white rounded p-6 w-full max-w-md">
+                    <h3 class="text-lg font-semibold mb-4">添加项目</h3>
+                    <input v-model="projectForm.name" placeholder="项目名称" class="w-full border p-2 rounded mb-3">
+                    <div class="flex justify-end gap-2">
+                        <button @click="showProjectForm=false" class="px-4 py-2 border rounded">取消</button>
+                        <button @click="createProject()" class="px-4 py-2 bg-blue-600 text-white rounded">保存</button>
+                    </div>
+                </div>
+            </div>
+        </div>
+
+        <!-- 版本 -->
+        <div v-if="activeTab==='版本'" class="bg-white rounded shadow mb-4">
+            <div class="p-4 border-b flex justify-between">
+                <h2 class="font-semibold">版本迭代管理</h2>
+                <button @click="openVersionForm()" class="bg-blue-600 text-white px-4 py-2 rounded">+ 添加</button>
+            </div>
+            <div class="overflow-x-auto p-4">
+                <table class="w-full">
+                    <thead class="bg-gray-50"><tr><th class="p-2 text-left">ID</th><th class="p-2 text-left">版本</th><th class="p-2 text-left">项目</th><th class="p-2 text-left">时间</th><th class="p-2 text-left">操作</th></tr></thead>
+                    <tbody>
+                        <tr v-for="v in versions" :key="v.id" class="border-t">
+                            <td class="p-2">{{ v.id }}</td>
+                            <td class="p-2 font-medium">{{ v.name }}</td>
+                            <td class="p-2">{{ getProjectName(v.project_id) }}</td>
+                            <td class="p-2 text-sm">{{ v.start_date }}~{{ v.end_date }}</td>
+                            <td class="p-2">
+                                <button @click="openVersionForm(v)" class="text-blue-600 mr-2">编辑</button>
+                                <button v-if="v.is_split_iterations" @click="showIterations(v)" class="text-green-600">迭代</button>
+                            </td>
+                        </tr>
+                    </tbody>
+                </table>
+            </div>
+            <div v-if="showVersionForm" class="fixed inset-0 bg-black bg-opacity-50 flex items-center justify-center z-50">
+                <div class="bg-white rounded p-6 w-full max-w-lg">
+                    <h3 class="text-lg font-semibold mb-4">{{ editingVersion ? '编辑' : '添加' }}版本</h3>
+                    <select v-model="versionForm.project_id" class="w-full border p-2 rounded mb-3"><option value="">选择项目</option><option v-for="p in projects" :key="p.id" :value="p.id">{{ p.name }}</option></select>
+                    <input v-model="versionForm.name" placeholder="版本名称" class="w-full border p-2 rounded mb-3">
+                    <div class="grid grid-cols-2 gap-3 mb-3">
+                        <div><label class="text-sm">开始</label><input v-model="versionForm.start_date" type="date" class="w-full border p-2 rounded"></div>
+                        <div><label class="text-sm">结束</label><input v-model="versionForm.end_date" type="date" class="w-full border p-2 rounded"></div>
+                    </div>
+                    <input v-model.number="versionForm.estimated_man_months" type="number" step="0.1" placeholder="预估人月" class="w-full border p-2 rounded mb-3">
+                    <label class="flex items-center mb-4"><input type="checkbox" v-model="versionForm.is_split_iterations" class="mr-2"><span>拆分为迭代</span></label>
+                    <div class="flex justify-end gap-2">
+                        <button @click="closeVersionForm()" class="px-4 py-2 border rounded">取消</button>
+                        <button @click="saveVersion()" class="px-4 py-2 bg-blue-600 text-white rounded">保存</button>
+                    </div>
+                </div>
+            </div>
+            <div v-if="showIterationPanel" class="fixed inset-0 bg-black bg-opacity-50 flex items-center justify-center z-50">
+                <div class="bg-white rounded p-6 w-full max-w-4xl max-h-[80vh] overflow-y-auto">
+                    <div class="flex justify-between mb-4"><h3 class="text-lg font-semibold">迭代分配 - {{ currentVersion?.name }}</h3><button @click="showIterationPanel=false" class="text-xl">✕</button></div>
+                    <div v-for="iter in iterations" :key="iter.id" class="border rounded p-4 mb-3">
+                        <div class="flex justify-between mb-2">
+                            <h4 class="font-medium">{{ iter.name }}</h4>
+                            <span class="text-sm text-gray-500">{{ iter.start_date }}~{{ iter.end_date }} ({{ iter.workload_percentage }}%)</span>
+                        </div>
+                        <div class="text-sm text-gray-600">
+                            <span v-for="ga in getGroupAssignments(iter.id)" :key="ga.id" class="inline-block bg-blue-100 px-2 py-1 rounded text-sm mr-2">{{ ga.group_name }}:{{ ga.estimated_man_months }}人月</span>
+                        </div>
+                        <button @click="openAssignmentForm(iter)" class="mt-2 bg-blue-100 text-blue-700 px-3 py-1 rounded text-sm">添加分配</button>
+                    </div>
+                </div>
+            </div>
+            <div v-if="showAssignmentForm" class="fixed inset-0 bg-black bg-opacity-50 flex items-center justify-center z-50">
+                <div class="bg-white rounded p-6 w-full max-w-md">
+                    <h3 class="text-lg font-semibold mb-4">分配到小组</h3>
+                    <select v-model="assignmentForm.group_id" class="w-full border p-2 rounded mb-3"><option value="">选择小组</option><option v-for="g in groups" :key="g.id" :value="g.id">{{ g.name }}</option></select>
+                    <input v-model.number="assignmentForm.man_months" type="number" step="0.1" placeholder="预估人月" class="w-full border p-2 rounded mb-3">
+                    <div class="flex justify-end gap-2">
+                        <button @click="showAssignmentForm=false" class="px-4 py-2 border rounded">取消</button>
+                        <button @click="saveGroupAssignment()" class="px-4 py-2 bg-blue-600 text-white rounded">保存</button>
+                    </div>
+                </div>
+            </div>
+        </div>
+
+        <!-- 负载 -->
+        <div v-if="activeTab==='负载'" class="bg-white rounded shadow mb-4">
+            <div class="p-4 border-b flex justify-between flex-wrap gap-2">
+                <h2 class="font-semibold">每日负载</h2>
+                <div class="flex gap-2">
+                    <button @click="changeWeek(-1)" class="px-3 py-1 border rounded">◀</button>
+                    <span class="px-3 py-1 bg-gray-100 rounded">{{ currentWeek }}</span>
+                    <button @click="changeWeek(1)" class="px-3 py-1 border rounded">▶</button>
+                    <button @click="recalculate()" class="px-3 py-1 bg-blue-600 text-white rounded">🔄</button>
+                </div>
+            </div>
+            <div class="p-4">
+                <table class="w-full">
+                    <thead><tr><th class="p-2 text-left">小组</th><th class="p-2 text-left">日期</th><th class="p-2 text-left">工作量</th><th class="p-2 text-left">负载率</th><th class="p-2 text-left">状态</th></tr></thead>
+                    <tbody>
+                        <tr v-for="load in dailyLoads" :key="load.id" class="border-t">
+                            <td class="p-2 font-medium">{{ load.group_name }}</td>
+                            <td class="p-2">{{ load.load_date }}</td>
+                            <td class="p-2">{{ (load.total_workload||0).toFixed(3) }} 人月</td>
+                            <td class="p-2">{{ ((load.overload_ratio||0)*100).toFixed(0) }}%</td>
+                            <td class="p-2"><span :class="['px-2 py-1 rounded text-sm', 'risk-'+(load.risk_level||'LOW')]">{{ load.risk_level||'LOW' }}</span></td>
+                        </tr>
+                    </tbody>
+                </table>
+            </div>
+        </div>
+
+        <!-- 趋势 -->
+        <div v-if="activeTab==='趋势'" class="bg-white rounded shadow mb-4">
+            <div class="p-4 border-b"><h2 class="font-semibold">负载趋势</h2></div>
+            <div class="p-4">
+                <div class="flex gap-4 mb-4 flex-wrap">
+                    <label class="flex items-center"><input type="radio" v-model="trendMode" value="single" class="mr-2"><span>单组</span></label>
+                    <label class="flex items-center"><input type="radio" v-model="trendMode" value="all" class="mr-2"><span>多组</span></label>
+                    <select v-if="trendMode==='single'" v-model="selectedTrendGroup" class="border p-2 rounded"><option value="">选择小组</option><option v-for="g in groups" :key="g.id" :value="g.id">{{ g.name }}</option></select>
+                    <select v-model="trendWeeks" class="border p-2 rounded"><option :value="4">4周</option><option :value="8">8周</option><option :value="12">12周</option></select>
+                    <button @click="loadTrend()" class="bg-blue-600 text-white px-4 py-2 rounded">查询</button>
+                </div>
+                <div style="height:350px;"><canvas id="trendChart"></canvas></div>
+            </div>
+        </div>
+    </div>
+
+    <script>
+        const { createApp, ref, computed, onMounted, nextTick } = Vue;
+        createApp({
+            setup() {
+                const activeTab = ref('概览');
+                const skillDimensions = ref([]), persons = ref([]), groups = ref([]), projects = ref([]), versions = ref([]);
+                const iterations = ref([]), dailyLoads = ref([]), overloadedDays = ref([]);
+                const personCapacities = ref({}), groupCapacities = ref({});
+                const showPersonForm = ref(false), showGroupForm = ref(false), showProjectForm = ref(false);
+                const showVersionForm = ref(false), showIterationPanel = ref(false), showAssignmentForm = ref(false);
+                const editingPerson = ref(null), editingGroup = ref(null), editingVersion = ref(null), currentVersion = ref(null);
+                const personForm = ref({name:'',skills:{}}), groupForm = ref({name:'',leader_id:'',member_ids:[]});
+                const projectForm = ref({name:'',description:''}), versionForm = ref({project_id:'',name:'',start_date:'',end_date:'',estimated_man_months:'',is_split_iterations:false});
+                const assignmentForm = ref({iteration_id:'',group_id:'',man_months:''});
+                const trendMode = ref('single'), selectedTrendGroup = ref(''), trendWeeks = ref(12);
+                const currentWeek = ref(''), groupAssignments = ref({}), personAssignments = ref({});
+                let trendChart = null;
+
+                const api = async (m, p, d=null) => {
+                    const opts = {method:m, headers:{'Content-Type':'application/json'}};
+                    if(d) opts.body = JSON.stringify(d);
+                    return fetch(p, opts).then(r=>r.json());
+                };
+
+                const loadAll = async () => {
+                    skillDimensions.value = await api('GET','/api/skill-dimensions');
+                    persons.value = await api('GET','/api/persons');
+                    groups.value = await api('GET','/api/groups');
+                    projects.value = await api('GET','/api/projects');
+                    versions.value = await api('GET','/api/versions');
+                    for(const p of persons.value) personCapacities.value[p.id] = (await api('GET','/api/persons/'+p.id+'/capacity')).daily_capacity;
+                    for(const g of groups.value) groupCapacities.value[g.id] = (await api('GET','/api/groups/'+g.id+'/capacity')).daily_capacity;
+                    overloadedDays.value = await api('GET','/api/loads/overloaded');
+                    await loadDailyLoads();
+                };
+
+                const loadDailyLoads = async () => {
+                    const end = new Date(new Date(currentWeek.value).getTime()+6*86400000).toISOString().split('T')[0];
+                    dailyLoads.value = await api('GET','/api/loads/daily?start_date='+currentWeek.value+'&end_date='+end);
+                };
+
+                const totalCapacity = computed(() => Object.values(groupCapacities.value).reduce((s,c)=>s+(c||0),0));
+
+                const getDimName = (id) => skillDimensions.value.find(d=>d.id==id)?.name||'-';
+                const getPersonName = (id) => persons.value.find(p=>p.id==id)?.name||'-';
+                const getVersionCount = (pid) => versions.value.filter(v=>v.project_id===pid).length;
+                const getProjectName = (id) => projects.value.find(p=>p.id===id)?.name||'-';
+                const getGroupAssignments = (iterId) => groupAssignments.value[iterId]||[];
+
+                const openPersonForm = (p=null) => { editingPerson.value=p; personForm.value = p?{...p,skills:{...p.skills}}:{name:'',skills:{}}; showPersonForm.value=true; };
+                const savePerson = async () => { if(editingPerson.value) await api('PUT','/api/persons/'+editingPerson.value.id,personForm.value); else await api('POST','/api/persons',personForm.value); showPersonForm.value=false; await loadAll(); };
+
+                const openGroupForm = (g=null) => { editingGroup.value=g; groupForm.value = g?{name:g.name,leader_id:g.leader_id||'',member_ids:[...g.members]}:{name:'',leader_id:'',member_ids:[]}; showGroupForm.value=true; };
+                const saveGroup = async () => { if(editingGroup.value) await api('PUT','/api/groups/'+editingGroup.value.id,groupForm.value); else await api('POST','/api/groups',groupForm.value); showGroupForm.value=false; await loadAll(); };
+
+                const createProject = async () => { await api('POST','/api/projects',projectForm.value); showProjectForm.value=false; projectForm.value={name:'',description:''}; await loadAll(); };
+
+                const openVersionForm = (v=null) => { editingVersion.value=v; versionForm.value = v?{...v}:{project_id:'',name:'',start_date:'',end_date:'',estimated_man_months:'',is_split_iterations:false}; showVersionForm.value=true; };
+                const closeVersionForm = () => { showVersionForm.value=false; editingVersion.value=null; };
+                const saveVersion = async () => { if(editingVersion.value) await api('PUT','/api/versions/'+editingVersion.value.id,versionForm.value); else await api('POST','/api/versions',versionForm.value); closeVersionForm(); await loadAll(); };
+
+                const showIterations = async (v) => { currentVersion.value=v; iterations.value = await api('GET','/api/iterations/'+v.id); for(const iter of iterations.value) { groupAssignments.value[iter.id] = await api('GET','/api/iterations/'+iter.id+'/group-assignments'); for(const ga of groupAssignments.value[iter.id]) personAssignments.value[ga.id] = await api('GET','/api/group-assignments/'+ga.id+'/person-assignments'); } showIterationPanel.value=true; };
+                const openAssignmentForm = (iter) => { assignmentForm.value = {iteration_id:iter.id,group_id:'',man_months:''}; showAssignmentForm.value=true; };
+                const saveGroupAssignment = async () => { await api('POST','/api/iterations/group-assignments',{iteration_id:assignmentForm.value.iteration_id,group_id:parseInt(assignmentForm.value.group_id),estimated_man_months:parseFloat(assignmentForm.value.man_months)}); showAssignmentForm.value=false; await showIterations(currentVersion.value); };
+
+                const recalculate = async () => { await api('POST','/api/loads/recalculate'); await loadDailyLoads(); await loadAll(); alert('已重新计算'); };
+                const changeWeek = async (d) => { const nd = new Date(currentWeek.value); nd.setDate(nd.getDate()+d*7); currentWeek.value = nd.toISOString().split('T')[0]; await loadDailyLoads(); };
+
+                const loadTrend = async () => { const url = trendMode.value==='single'?'/api/trend/single?group_id='+selectedTrendGroup.value+'&weeks='+trendWeeks.value:'/api/trend/all?weeks='+trendWeeks.value; const data = await api('GET',url); renderTrend(data); };
+                const renderTrend = (data) => { nextTick(() => { const ctx=document.getElementById('trendChart'); if(!ctx) return; if(trendChart) trendChart.destroy(); const ds=[]; if(trendMode.value==='single'&&data.data) { ds.push({label:'工作量',data:data.data.map(d=>d.total_workload),borderColor:'#3b82f6',fill:true}); ds.push({label:'容量',data:data.data.map(d=>d.total_capacity),borderColor:'#10b981',borderDash:[5,5]}); } else if(data.groups) { const colors=['#3b82f6','#10b981','#f59e0b','#ef4444']; data.groups.forEach((g,i)=>ds.push({label:g.group_name,data:g.data.map(d=>d.overload*100),borderColor:colors[i%colors.length]})); } trendChart=new Chart(ctx,{type:'line',data:{labels:data.data?.map(d=>d.week)||[],datasets:ds},options:{responsive:true,maintainAspectRatio:false,scales:{y:{min:0,title:{display:true,text:'%'}}}}); }); };
+
+                const clearAll = async () => { if(confirm('确定清空?')) { await api('POST','/api/admin/clear-all'); await loadAll(); alert('已清空'); }};
+                const loadDemo = async () => { await api('POST','/api/admin/seed-demo'); await loadAll(); alert('演示数据已加载'); };
+
+                onMounted(async () => { const d=new Date(); d.setDate(d.getDate()-d.getDay()); currentWeek.value=d.toISOString().split('T')[0]; await loadAll(); });
+
+                return { activeTab,skillDimensions,persons,groups,projects,versions,iterations,dailyLoads,overloadedDays,personCapacities,groupCapacities,totalCapacity,
+                    showPersonForm,showGroupForm,showProjectForm,showVersionForm,showIterationPanel,showAssignmentForm,editingPerson,editingGroup,editingVersion,currentVersion,
+                    personForm,groupForm,projectForm,versionForm,assignmentForm,trendMode,selectedTrendGroup,trendWeeks,currentWeek,
+                    getDimName,getPersonName,getVersionCount,getProjectName,getGroupAssignments,
+                    openPersonForm,savePerson,openGroupForm,saveGroup,createProject,openVersionForm,closeVersionForm,saveVersion,showIterations,openAssignmentForm,saveGroupAssignment,
+                    recalculate,changeWeek,loadTrend,clearAll,loadDemo };
+            }
+        }).mount('#app');
+    </script>
+</body>
+</html>
